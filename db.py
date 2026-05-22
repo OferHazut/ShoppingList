@@ -14,7 +14,8 @@ def init_db():
         CREATE TABLE IF NOT EXISTS purchases (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             canonical TEXT NOT NULL,
-            bought_at DATE NOT NULL
+            bought_at DATE NOT NULL,
+            quantity INTEGER
         );
         CREATE TABLE IF NOT EXISTS mapping (
             variant TEXT PRIMARY KEY,
@@ -24,6 +25,7 @@ def init_db():
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL,
             checked INTEGER DEFAULT 0,
+            quantity INTEGER DEFAULT 1,
             added_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
     """)

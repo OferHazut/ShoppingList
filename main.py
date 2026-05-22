@@ -64,9 +64,19 @@ def seed():
 
 # --- helpers ---
 
-def compute_interval(dates: list[date]) -> int | None:
+def compute_interval(dates: list[date], quantities: list[int | None] = None) -> int | None:
     if len(dates) < 2:
         return None
+
+    # If we have quantities, normalize: if quantity > 1, assume user bought for multiple periods
+    if quantities and any(q and q > 1 for q in quantities):
+        avg_qty = sum(q or 1 for q in quantities) / len(quantities)
+        dates = sorted(dates)
+        if len(dates) == 2:
+            return round((dates[-1] - dates[0]).days / avg_qty)
+        gaps = [(dates[i] - dates[i-1]).days / (quantities[i] or 1) for i in range(1, len(dates))]
+        return round(median(gaps))
+
     dates = sorted(dates)
     if len(dates) == 2:
         return (dates[-1] - dates[0]).days
@@ -79,7 +89,6 @@ def compute_interval(dates: list[date]) -> int | None:
 def get_suggestions():
     conn = db.get_conn()
     rows = conn.execute("SELECT canonical, bought_at FROM purchases ORDER BY bought_at").fetchall()
-    conn.close()
     from datetime import date as date_cls
     today = date_cls.today()
     products: dict[str, list[date_cls]] = {}
@@ -87,7 +96,11 @@ def get_suggestions():
         products.setdefault(r["canonical"], []).append(date_cls.fromisoformat(r["bought_at"]))
     result = []
     for name, dates in products.items():
-        interval = compute_interval(dates)
+        # Get quantities for this product (fetch with dates to maintain pairing)
+        qty_rows = conn.execute("SELECT quantity FROM purchases WHERE canonical = ? ORDER BY bought_at",
+                           (name,)).fetchall()
+        quantities = [r["quantity"] for r in qty_rows]
+        interval = compute_interval(dates, quantities)
         last = max(dates)
         days_since = (today - last).days
         if interval:
@@ -110,6 +123,7 @@ def get_suggestions():
             "ratio": round(ratio, 2),
         })
     result.sort(key=lambda x: -x["ratio"])
+    conn.close()
     return result
 
 @app.get("/api/list")
@@ -138,6 +152,19 @@ def toggle_item(item_id: int):
     conn.close()
     return {"ok": True}
 
+class QtyUpdate(BaseModel):
+    quantity: int
+
+@app.patch("/api/list/{item_id}/qty")
+def update_qty(item_id: int, update: QtyUpdate):
+    if update.quantity < 1:
+        update.quantity = 1
+    conn = db.get_conn()
+    conn.execute("UPDATE shopping_list SET quantity = ? WHERE id = ?", (update.quantity, item_id))
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
 @app.delete("/api/list/{item_id}")
 def delete_item(item_id: int):
     conn = db.get_conn()
@@ -146,18 +173,23 @@ def delete_item(item_id: int):
     conn.close()
     return {"ok": True}
 
+class BoughtItem(BaseModel):
+    name: str
+    quantity: int = 1
+
 class BoughtPayload(BaseModel):
-    names: list[str]
+    items: list[BoughtItem]
 
 @app.post("/api/bought")
 def mark_bought(payload: BoughtPayload):
     from datetime import date as date_cls
     today = date_cls.today()
     conn = db.get_conn()
-    for name in payload.names:
-        canon = canonicalize(name)
-        conn.execute("INSERT INTO purchases (canonical, bought_at) VALUES (?,?)", (canon, today))
-        conn.execute("DELETE FROM shopping_list WHERE name = ?", (name,))
+    for item in payload.items:
+        canon = canonicalize(item.name)
+        conn.execute("INSERT INTO purchases (canonical, bought_at, quantity) VALUES (?,?,?)",
+                     (canon, today, item.quantity))
+        conn.execute("DELETE FROM shopping_list WHERE name = ?", (item.name,))
     conn.commit()
     conn.close()
     return {"ok": True}
@@ -179,10 +211,86 @@ def add_purchase(entry: PurchaseEntry):
 def get_history():
     conn = db.get_conn()
     rows = conn.execute(
-        "SELECT canonical, bought_at FROM purchases ORDER BY bought_at DESC"
+        "SELECT id, canonical, bought_at, quantity FROM purchases ORDER BY bought_at DESC"
     ).fetchall()
     conn.close()
     return [dict(r) for r in rows]
+
+@app.get("/api/history/{item_id}/delete")
+def delete_history(item_id: int):
+    conn = db.get_conn()
+    conn.execute("DELETE FROM purchases WHERE id = ?", (item_id,))
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+@app.get("/api/mapping")
+def get_mapping():
+    conn = db.get_conn()
+    rows = conn.execute("SELECT DISTINCT canonical FROM mapping ORDER BY canonical").fetchall()
+    result = []
+    for r in rows:
+        canonical = r["canonical"]
+        variants = [v["variant"] for v in conn.execute(
+            "SELECT variant FROM mapping WHERE canonical = ?", (canonical,)
+        ).fetchall()]
+        result.append({"canonical": canonical, "variants": variants})
+    conn.close()
+    return result
+
+class MappingUpdate(BaseModel):
+    canonical: str
+    variant: str
+
+@app.post("/api/mapping")
+def add_variant(update: MappingUpdate):
+    conn = db.get_conn()
+    conn.execute("INSERT OR IGNORE INTO mapping VALUES (?,?)", (update.variant, update.canonical))
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+class RenameMapping(BaseModel):
+    old_key: str
+    new_key: str
+
+@app.post("/api/mapping/rename")
+def rename_mapping(update: RenameMapping):
+    conn = db.get_conn()
+    # Update mapping table
+    conn.execute("UPDATE mapping SET canonical = ? WHERE canonical = ?",
+                 (update.new_key, update.old_key))
+    # Update purchases table
+    conn.execute("UPDATE purchases SET canonical = ? WHERE canonical = ?",
+                 (update.new_key, update.old_key))
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+class DeleteVariant(BaseModel):
+    canonical: str
+    variant: str
+
+@app.post("/api/mapping/delete-variant")
+def delete_variant(update: DeleteVariant):
+    conn = db.get_conn()
+    conn.execute("DELETE FROM mapping WHERE variant = ? AND canonical = ?",
+                 (update.variant, update.canonical))
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+@app.get("/api/search")
+def search(q: str = ""):
+    if not q or len(q) < 1:
+        return []
+    q_lower = q.strip().lower()
+    # Search in mapping table (canonical names from database)
+    conn = db.get_conn()
+    rows = conn.execute("SELECT DISTINCT canonical FROM mapping ORDER BY canonical").fetchall()
+    conn.close()
+    results = [r["canonical"] for r in rows if q_lower in r["canonical"].lower()]
+    return sorted(results)[:10]
 
 @app.get("/", response_class=HTMLResponse)
 def serve_index():
