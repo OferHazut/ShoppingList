@@ -1,0 +1,31 @@
+import sqlite3, os
+
+DB = os.environ.get("DB_PATH", "grocery.db")
+
+def get_conn():
+    conn = sqlite3.connect(DB)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+def init_db():
+    conn = get_conn()
+    c = conn.cursor()
+    c.executescript("""
+        CREATE TABLE IF NOT EXISTS purchases (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            canonical TEXT NOT NULL,
+            bought_at DATE NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS mapping (
+            variant TEXT PRIMARY KEY,
+            canonical TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS shopping_list (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            checked INTEGER DEFAULT 0,
+            added_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+    """)
+    conn.commit()
+    conn.close()

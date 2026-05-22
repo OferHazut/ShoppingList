@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>רשימת קניות</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,sans-serif;background:#f5f5f3;color:#1a1a1a;direction:rtl}
+.app{max-width:600px;margin:0 auto;padding:1rem}
+h1{font-size:20px;font-weight:600;margin-bottom:1rem}
+.tabs{display:flex;gap:8px;margin-bottom:1rem}
+.tab{padding:6px 16px;border:1px solid #ccc;border-radius:8px;background:transparent;cursor:pointer;font-size:14px;color:#666}
+.tab.active{background:#fff;color:#000;font-weight:500;border-color:#999}
+.section{display:none}.section.active{display:block}
+.card{background:#fff;border:1px solid #e0e0e0;border-radius:12px;padding:1rem;margin-bottom:1rem}
+.row{display:flex;gap:8px;align-items:center;margin-bottom:8px}
+input[type=text],input[type=date]{flex:1;min-width:0;padding:8px 10px;border:1px solid #ccc;border-radius:8px;font-size:14px;font-family:inherit}
+.btn{padding:7px 14px;border:1px solid #ccc;border-radius:8px;background:#fff;cursor:pointer;font-size:13px;font-family:inherit;white-space:nowrap}
+.btn:hover{background:#f0f0f0}
+.btn-primary{background:#1a73e8;color:#fff;border-color:#1a73e8}
+.btn-primary:hover{background:#1557b0}
+.btn-sm{padding:3px 10px;font-size:12px}
+.item{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid #f0f0f0}
+.item:last-child{border-bottom:none}
+.badge{font-size:11px;padding:2px 8px;border-radius:8px;white-space:nowrap}
+.badge-red{background:#fde8e8;color:#c0392b}
+.badge-amber{background:#fef3cd;color:#856404}
+.badge-green{background:#e8f5e9;color:#2e7d32}
+.badge-gray{background:#f0f0f0;color:#666}
+.item-name{flex:1;font-size:14px;font-weight:500}
+.item-sub{font-size:12px;color:#888}
+.checked .item-name{text-decoration:line-through;color:#aaa}
+.circle{width:22px;height:22px;border-radius:50%;border:1.5px solid #ccc;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;background:#fff;font-size:13px}
+.circle.done{background:#e8f5e9;border-color:#4caf50;color:#2e7d32}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:1rem}
+.stat{background:#fff;border-radius:10px;padding:12px;text-align:center;border:1px solid #e0e0e0}
+.stat-n{font-size:22px;font-weight:600}
+.stat-l{font-size:11px;color:#888;margin-top:2px}
+table{width:100%;font-size:13px;border-collapse:collapse;table-layout:fixed}
+th{text-align:right;font-weight:500;padding:4px 6px;color:#888;font-size:12px}
+td{padding:7px 6px;border-top:1px solid #f0f0f0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.loading{text-align:center;padding:2rem;color:#aaa;font-size:14px}
+</style>
+</head>
+<body>
+<div class="app">
+  <h1>🛒 רשימת קניות</h1>
+  <div class="tabs">
+    <button class="tab active" onclick="showTab('suggestions')">הצעות</button>
+    <button class="tab" onclick="showTab('list')">הרשימה שלי</button>
+    <button class="tab" onclick="showTab('history')">היסטוריה</button>
+    <button class="tab" onclick="showTab('add')">הוסף קנייה</button>
+  </div>
+
+  <div id="tab-suggestions" class="section active">
+    <div class="stats">
+      <div class="stat"><div class="stat-n" id="s-products">-</div><div class="stat-l">מוצרים</div></div>
+      <div class="stat"><div class="stat-n" id="s-overdue">-</div><div class="stat-l">באיחור</div></div>
+      <div class="stat"><div class="stat-n" id="s-due">-</div><div class="stat-l">בקרוב</div></div>
+    </div>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <span style="font-size:14px;font-weight:500">מוצרים לקנות</span>
+        <button class="btn btn-sm" onclick="loadSuggestions()">↻ רענן</button>
+      </div>
+      <div id="suggestions-list"><div class="loading">טוען...</div></div>
+    </div>
+  </div>
+
+  <div id="tab-list" class="section">
+    <div class="card">
+      <div class="row">
+        <input type="text" id="manual-name" placeholder="הוסף פריט ידנית..." />
+        <button class="btn" onclick="addManual()">+ הוסף</button>
+      </div>
+    </div>
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <span style="font-size:14px;font-weight:500">הרשימה</span>
+        <button class="btn btn-sm btn-primary" onclick="markBought()">✓ סמן כנקנה</button>
+      </div>
+      <div id="my-list"><div class="loading">טוען...</div></div>
+    </div>
+  </div>
+
+  <div id="tab-history" class="section">
+    <div class="card">
+      <input type="text" id="hist-search" placeholder="חיפוש..." oninput="loadHistory()" style="width:100%;margin-bottom:12px" />
+      <div id="history-content"><div class="loading">טוען...</div></div>
+    </div>
+  </div>
+
+  <div id="tab-add" class="section">
+    <div class="card">
+      <p style="font-size:13px;color:#888;margin-bottom:12px">תיעוד קנייה ידנית</p>
+      <div class="row">
+        <input type="text" id="add-name" placeholder="שם מוצר" />
+        <input type="date" id="add-date" style="max-width:160px;flex:none" />
+      </div>
+      <button class="btn btn-primary" onclick="addPurchase()" style="width:100%">הוסף</button>
+      <p id="add-status" style="font-size:12px;color:#888;margin-top:8px"></p>
+    </div>
+  </div>
+</div>
+
+<script>
+const api = s => fetch(s).then(r => r.json());
+const post = (s,b) => fetch(s,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}).then(r=>r.json());
+const patch = s => fetch(s,{method:'PATCH'}).then(r=>r.json());
+const del = s => fetch(s,{method:'DELETE'}).then(r=>r.json());
+
+function showTab(t) {
+  document.querySelectorAll('.tab').forEach((b,i)=>b.classList.toggle('active',['suggestions','list','history','add'][i]===t));
+  document.querySelectorAll('.section').forEach(s=>s.classList.remove('active'));
+  document.getElementById('tab-'+t).classList.add('active');
+  if(t==='suggestions') loadSuggestions();
+  if(t==='list') loadList();
+  if(t==='history') loadHistory();
+}
+
+async function loadSuggestions() {
+  const data = await api('/api/suggestions');
+  document.getElementById('s-products').textContent = data.length;
+  document.getElementById('s-overdue').textContent = data.filter(d=>d.status==='overdue').length;
+  document.getElementById('s-due').textContent = data.filter(d=>d.status==='due_soon').length;
+  const el = document.getElementById('suggestions-list');
+  const show = data.filter(d=>d.status==='overdue'||d.status==='due_soon');
+  if(!show.length){el.innerHTML='<div class="loading">הכל מצויד 👍</div>';return;}
+  el.innerHTML = show.map(d=>`
+    <div class="item">
+      <div style="flex:1">
+        <div class="item-name">${d.name}</div>
+        <div class="item-sub">${d.interval?'כל ~'+d.interval+' ימים · ':''} נקנה לפני ${d.days_since} ימים</div>
+      </div>
+      <span class="badge ${d.status==='overdue'?'badge-red':'badge-amber'}">${d.status==='overdue'?'באיחור':'בקרוב'}</span>
+      <button class="btn btn-sm" onclick="addToList('${d.name.replace(/'/g,"\\'")}')">+ רשימה</button>
+    </div>`).join('');
+}
+
+async function loadList() {
+  const data = await api('/api/list');
+  const el = document.getElementById('my-list');
+  if(!data.length){el.innerHTML='<div class="loading">הרשימה ריקה</div>';return;}
+  el.innerHTML = data.map(item=>`
+    <div class="item ${item.checked?'checked':''}">
+      <div class="circle ${item.checked?'done':''}" onclick="toggleItem(${item.id})">
+        ${item.checked?'✓':''}
+      </div>
+      <div class="item-name">${item.name}</div>
+      <button class="btn btn-sm" onclick="deleteItem(${item.id})" style="color:#c00;border-color:#fcc">✕</button>
+    </div>`).join('');
+}
+
+async function addToList(name) {
+  await post('/api/list', {name});
+  loadList();
+}
+
+async function addManual() {
+  const n = document.getElementById('manual-name').value.trim();
+  if(!n) return;
+  await post('/api/list', {name: n});
+  document.getElementById('manual-name').value = '';
+  loadList();
+}
+
+async function toggleItem(id) {
+  await patch('/api/list/'+id);
+  loadList();
+}
+
+async function deleteItem(id) {
+  await del('/api/list/'+id);
+  loadList();
+}
+
+async function markBought() {
+  const data = await api('/api/list');
+  const checked = data.filter(i=>i.checked).map(i=>i.name);
+  if(!checked.length) return;
+  await post('/api/bought', {names: checked});
+  loadList();
+  loadSuggestions();
+}
+
+async function loadHistory() {
+  const q = (document.getElementById('hist-search')?.value||'').trim().toLowerCase();
+  const data = await api('/api/history');
+  const filtered = q ? data.filter(r=>r.canonical.toLowerCase().includes(q)) : data;
+  const el = document.getElementById('history-content');
+  if(!filtered.length){el.innerHTML='<div class="loading">אין תוצאות</div>';return;}
+  el.innerHTML=`<table>
+    <thead><tr><th>מוצר</th><th>תאריך</th></tr></thead>
+    <tbody>${filtered.map(r=>`<tr><td style="font-weight:500">${r.canonical}</td><td style="direction:ltr;text-align:left">${r.bought_at}</td></tr>`).join('')}</tbody>
+  </table>`;
+}
+
+async function addPurchase() {
+  const name = document.getElementById('add-name').value.trim();
+  const date = document.getElementById('add-date').value;
+  if(!name||!date) return;
+  await post('/api/purchases', {canonical: name, bought_at: date});
+  document.getElementById('add-name').value = '';
+  document.getElementById('add-status').textContent = 'נוסף: '+name;
+  setTimeout(()=>document.getElementById('add-status').textContent='',2500);
+  loadSuggestions();
+}
+
+document.getElementById('add-date').valueAsDate = new Date();
+loadSuggestions();
+</script>
+</body>
+</html>

@@ -1,0 +1,189 @@
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import HTMLResponse, FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+from datetime import date
+from statistics import median
+import db, seed_data, re
+from pathlib import Path
+
+app = FastAPI()
+
+# --- startup ---
+
+@app.on_event("startup")
+def startup():
+    db.init_db()
+    seed()
+
+def build_reverse_map():
+    m = {}
+    for canon, variants in seed_data.MAPPING.items():
+        m[canon] = canon
+        for v in variants:
+            m[v] = canon
+    return m
+
+REVERSE_MAP = build_reverse_map()
+
+def canonicalize(name: str) -> str:
+    return REVERSE_MAP.get(name.strip(), name.strip())
+
+def seed():
+    conn = db.get_conn()
+    c = conn.cursor()
+    # seed mapping
+    c.execute("SELECT COUNT(*) FROM mapping")
+    if c.fetchone()[0] == 0:
+        for canon, variants in seed_data.MAPPING.items():
+            c.execute("INSERT OR IGNORE INTO mapping VALUES (?,?)", (canon, canon))
+            for v in variants:
+                c.execute("INSERT OR IGNORE INTO mapping VALUES (?,?)", (v, canon))
+    # seed history
+    c.execute("SELECT COUNT(*) FROM purchases")
+    if c.fetchone()[0] == 0:
+        months = {"Jan":1,"Feb":2,"Mar":3,"Apr":4,"May":5,"Jun":6,
+                  "Jul":7,"Aug":8,"Sep":9,"Oct":10,"Nov":11,"Dec":12}
+        for line in seed_data.RAW_HISTORY.strip().splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            ci = line.rfind(",")
+            if ci < 0:
+                continue
+            raw_name = line[:ci].strip()
+            date_str = line[ci+1:].strip()
+            m = re.match(r"(\d+)\s+(\w+)\s+(\d{4})", date_str)
+            if not m:
+                continue
+            d = date(int(m.group(3)), months[m.group(2)], int(m.group(1)))
+            canon = canonicalize(raw_name)
+            c.execute("INSERT INTO purchases (canonical, bought_at) VALUES (?,?)", (canon, d))
+    conn.commit()
+    conn.close()
+
+# --- helpers ---
+
+def compute_interval(dates: list[date]) -> int | None:
+    if len(dates) < 2:
+        return None
+    dates = sorted(dates)
+    if len(dates) == 2:
+        return (dates[-1] - dates[0]).days
+    gaps = [(dates[i] - dates[i-1]).days for i in range(1, len(dates))]
+    return round(median(gaps))
+
+# --- API ---
+
+@app.get("/api/suggestions")
+def get_suggestions():
+    conn = db.get_conn()
+    rows = conn.execute("SELECT canonical, bought_at FROM purchases ORDER BY bought_at").fetchall()
+    conn.close()
+    from datetime import date as date_cls
+    today = date_cls.today()
+    products: dict[str, list[date_cls]] = {}
+    for r in rows:
+        products.setdefault(r["canonical"], []).append(date_cls.fromisoformat(r["bought_at"]))
+    result = []
+    for name, dates in products.items():
+        interval = compute_interval(dates)
+        last = max(dates)
+        days_since = (today - last).days
+        if interval:
+            ratio = days_since / interval
+            if ratio >= 1.2:
+                status = "overdue"
+            elif ratio >= 0.8:
+                status = "due_soon"
+            else:
+                status = "stocked"
+        else:
+            status = "unknown"
+            ratio = days_since / 14
+        result.append({
+            "name": name,
+            "days_since": days_since,
+            "interval": interval,
+            "count": len(dates),
+            "status": status,
+            "ratio": round(ratio, 2),
+        })
+    result.sort(key=lambda x: -x["ratio"])
+    return result
+
+@app.get("/api/list")
+def get_list():
+    conn = db.get_conn()
+    rows = conn.execute("SELECT id, name, checked FROM shopping_list ORDER BY added_at").fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+class ListItem(BaseModel):
+    name: str
+
+@app.post("/api/list")
+def add_to_list(item: ListItem):
+    conn = db.get_conn()
+    conn.execute("INSERT INTO shopping_list (name) VALUES (?)", (item.name,))
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+@app.patch("/api/list/{item_id}")
+def toggle_item(item_id: int):
+    conn = db.get_conn()
+    conn.execute("UPDATE shopping_list SET checked = 1 - checked WHERE id = ?", (item_id,))
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+@app.delete("/api/list/{item_id}")
+def delete_item(item_id: int):
+    conn = db.get_conn()
+    conn.execute("DELETE FROM shopping_list WHERE id = ?", (item_id,))
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+class BoughtPayload(BaseModel):
+    names: list[str]
+
+@app.post("/api/bought")
+def mark_bought(payload: BoughtPayload):
+    from datetime import date as date_cls
+    today = date_cls.today()
+    conn = db.get_conn()
+    for name in payload.names:
+        canon = canonicalize(name)
+        conn.execute("INSERT INTO purchases (canonical, bought_at) VALUES (?,?)", (canon, today))
+        conn.execute("DELETE FROM shopping_list WHERE name = ?", (name,))
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+class PurchaseEntry(BaseModel):
+    canonical: str
+    bought_at: date
+
+@app.post("/api/purchases")
+def add_purchase(entry: PurchaseEntry):
+    conn = db.get_conn()
+    conn.execute("INSERT INTO purchases (canonical, bought_at) VALUES (?,?)",
+                 (canonicalize(entry.canonical), entry.bought_at))
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+@app.get("/api/history")
+def get_history():
+    conn = db.get_conn()
+    rows = conn.execute(
+        "SELECT canonical, bought_at FROM purchases ORDER BY bought_at DESC"
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+@app.get("/", response_class=HTMLResponse)
+def serve_index():
+    return Path("index.html").read_text(encoding="utf-8")
