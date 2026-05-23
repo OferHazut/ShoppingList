@@ -224,6 +224,17 @@ def delete_history(item_id: int):
     conn.close()
     return {"ok": True}
 
+class QtyUpdate(BaseModel):
+    quantity: int
+
+@app.post("/api/history/{item_id}/qty")
+def update_history_qty(item_id: int, update: QtyUpdate):
+    conn = db.get_conn()
+    conn.execute("UPDATE purchases SET quantity = ? WHERE id = ?", (update.quantity, item_id))
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
 @app.get("/api/mapping")
 def get_mapping():
     conn = db.get_conn()

@@ -126,12 +126,15 @@ async function loadSuggestions() {
       <div style="margin-bottom:12px">
         <div style="font-size:13px;font-weight:600;color:#666;margin-bottom:8px">פריטים לקנייה:</div>
         ${listItems.map(item=>`
-          <div class="item" style="background:#f9f3e6;border-radius:8px;padding:12px;margin-bottom:8px;justify-content:space-between">
-            <div style="display:flex;align-items:center;gap:10px;flex:1">
-              <div style="width:24px;height:24px;border:2px solid #ff9800;border-radius:4px;background:#ffe0b2;cursor:pointer;display:flex;align-items:center;justify-content:center" onclick="markBoughtItem('${item.name.replace(/'/g,"\\'")}')">✓</div>
-              <div class="item-name" style="font-weight:600;color:#333">${item.name}</div>
+          <div class="item" style="background:#f9f3e6;border-radius:8px;padding:12px;margin-bottom:8px;display:flex;align-items:center;gap:10px">
+            <div style="width:24px;height:24px;border:2px solid #ff9800;border-radius:4px;background:#ffe0b2;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0" onclick="markBoughtItem('${item.name.replace(/'/g,"\\'")}')">✓</div>
+            <div class="item-name" style="font-weight:600;color:#333;flex:1">${item.name}</div>
+            <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+              <button class="btn btn-sm" onclick="changeQty(${item.id}, -1)" style="padding:3px 6px;font-size:12px">−</button>
+              <span style="min-width:20px;text-align:center;font-weight:500;font-size:12px">${item.quantity || 1}</span>
+              <button class="btn btn-sm" onclick="changeQty(${item.id}, 1)" style="padding:3px 6px;font-size:12px">+</button>
             </div>
-            <button class="btn btn-sm" onclick="deleteItem(${item.id})" style="color:#c00;border-color:#fcc">✕</button>
+            <button class="btn btn-sm" onclick="deleteItem(${item.id})" style="color:#c00;border-color:#fcc;flex-shrink:0">✕</button>
           </div>
         `).join('')}
       </div>`;
@@ -142,8 +145,12 @@ async function loadSuggestions() {
   // Sort suggestions by count (frequency), then by status
   suggestions.sort((a,b) => b.count - a.count);
 
+  // Filter out items already in shopping list
+  const shoppingListNames = new Set(listItems.map(i => i.name));
+  const availableSuggestions = suggestions.filter(s => !shoppingListNames.has(s.name));
+
   const el = document.getElementById('suggestions-list');
-  const show = suggestions.filter(d=>d.status==='overdue'||d.status==='due_soon');
+  const show = availableSuggestions.filter(d=>d.status==='overdue'||d.status==='due_soon');
   if(!show.length){el.innerHTML='<div class="loading">הכל מצויד 👍</div>';return;}
   el.innerHTML = show.map(d=>`
     <div class="item">
@@ -162,7 +169,7 @@ async function changeQty(id, delta) {
   if(!item) return;
   const newQty = Math.max(1, (item.quantity || 1) + delta);
   await patch(`/api/list/${id}/qty`, {quantity: newQty});
-  loadList();
+  await loadList();
 }
 
 async function markBoughtItem(name) {
@@ -216,21 +223,24 @@ async function addToListFromInput() {
 
 async function loadList() {
   const data = await api('/api/list');
-  const el = document.getElementById('my-list');
-  if(!data.length){el.innerHTML='<div class="loading">הרשימה ריקה</div>';return;}
-  el.innerHTML = data.map(item=>`
-    <div class="item ${item.checked?'checked':''}">
-      <div class="circle ${item.checked?'done':''}" onclick="toggleItem(${item.id})">
-        ${item.checked?'✓':''}
-      </div>
-      <div class="item-name">${item.name}</div>
-      <div style="display:flex;align-items:center;gap:6px">
-        <button class="btn btn-sm" onclick="changeQty(${item.id}, -1)" style="padding:3px 8px">−</button>
-        <span style="min-width:24px;text-align:center;font-weight:500">${item.quantity || 1}</span>
-        <button class="btn btn-sm" onclick="changeQty(${item.id}, 1)" style="padding:3px 8px">+</button>
-      </div>
-      <button class="btn btn-sm" onclick="deleteItem(${item.id})" style="color:#c00;border-color:#fcc">✕</button>
-    </div>`).join('');
+  const listSection = document.getElementById('shopping-list-section');
+  if(!data.length){listSection.innerHTML='';return;}
+  listSection.innerHTML = `
+    <div style="margin-bottom:12px">
+      <div style="font-size:13px;font-weight:600;color:#666;margin-bottom:8px">פריטים לקנייה:</div>
+      ${data.map(item=>`
+        <div class="item" style="background:#f9f3e6;border-radius:8px;padding:12px;margin-bottom:8px;display:flex;align-items:center;gap:10px">
+          <div style="width:24px;height:24px;border:2px solid #ff9800;border-radius:4px;background:#ffe0b2;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-shrink:0" onclick="markBoughtItem('${item.name.replace(/'/g,"\\'")}')">✓</div>
+          <div class="item-name" style="font-weight:600;color:#333;flex:1">${item.name}</div>
+          <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+            <button class="btn btn-sm" onclick="changeQty(${item.id}, -1)" style="padding:3px 6px;font-size:12px">−</button>
+            <span style="min-width:20px;text-align:center;font-weight:500;font-size:12px">${item.quantity || 1}</span>
+            <button class="btn btn-sm" onclick="changeQty(${item.id}, 1)" style="padding:3px 6px;font-size:12px">+</button>
+          </div>
+          <button class="btn btn-sm" onclick="deleteItem(${item.id})" style="color:#c00;border-color:#fcc;flex-shrink:0">✕</button>
+        </div>
+      `).join('')}
+    </div>`;
 }
 
 async function addToList(name) {
@@ -272,14 +282,19 @@ async function loadHistory() {
   const el = document.getElementById('history-content');
   if(!filtered.length){el.innerHTML='<div class="loading">אין תוצאות</div>';return;}
   el.innerHTML=`<table>
-    <thead><tr><th>מוצר</th><th>כמות</th><th>תאריך</th><th></th></tr></thead>
-    <tbody>${filtered.map((r,i)=>`<tr>
+    <thead><tr><th>מוצר</th><th style="text-align:center">כמות</th><th>תאריך</th><th></th></tr></thead>
+    <tbody>${filtered.map((r)=>`<tr>
       <td style="font-weight:500">${r.canonical}</td>
-      <td style="text-align:center">${r.quantity || '-'}</td>
+      <td style="text-align:center"><input type="number" value="${r.quantity || 1}" min="1" style="width:50px;padding:4px;text-align:center;border:1px solid #ccc;border-radius:4px" id="hist-qty-${r.id}" onchange="updateHistoryQty(${r.id}, this.value)"></td>
       <td style="direction:ltr;text-align:left">${r.bought_at}</td>
-      <td style="text-align:center"><button class="btn btn-sm" onclick="deleteHistory(${i})" style="color:#c00;border-color:#fcc">✕</button></td>
+      <td style="text-align:center"><button class="btn btn-sm" onclick="deleteHistory(${r.id})" style="color:#c00;border-color:#fcc">✕</button></td>
     </tr>`).join('')}</tbody>
   </table>`;
+}
+
+async function updateHistoryQty(id, qty) {
+  await post('/api/history/' + id + '/qty', {quantity: parseInt(qty) || 1});
+  loadHistory();
 }
 
 async function deleteHistory(idx) {
