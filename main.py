@@ -303,6 +303,10 @@ def search(q: str = ""):
     results = [r["canonical"] for r in rows if q_lower in r["canonical"].lower()]
     return sorted(results)[:10]
 
+@app.get("/icon.png")
+def serve_icon():
+    return FileResponse("shopping-cart.png", media_type="image/png")
+
 @app.get("/", response_class=HTMLResponse)
 def serve_index():
     return Path("index.html").read_text(encoding="utf-8")

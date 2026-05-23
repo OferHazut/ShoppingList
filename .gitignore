@@ -12,3 +12,4 @@ raw
 *.egg-info/
 dist/
 build/
+.venv/*
