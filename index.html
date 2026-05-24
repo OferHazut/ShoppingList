@@ -178,7 +178,8 @@ async function markBoughtItem(name) {
   const data = await api('/api/list');
   const item = data.find(i => i.name === name);
   const qty = item ? (item.quantity || 1) : 1;
-  await post('/api/bought', {items: [{name, quantity: qty}]});
+  const today = new Date().toISOString().split('T')[0];
+  await post('/api/bought', {items: [{name, quantity: qty, bought_at: today}]});
   loadSuggestions();
   loadList();
 }
@@ -270,7 +271,8 @@ async function deleteItem(id) {
 
 async function markBought() {
   const data = await api('/api/list');
-  const checked = data.filter(i=>i.checked).map(i=>({name: i.name, quantity: i.quantity || 1}));
+  const today = new Date().toISOString().split('T')[0];
+  const checked = data.filter(i=>i.checked).map(i=>({name: i.name, quantity: i.quantity || 1, bought_at: today}));
   if(!checked.length) return;
   await post('/api/bought', {items: checked});
   loadList();

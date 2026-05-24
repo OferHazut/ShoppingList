@@ -129,7 +129,7 @@ def get_suggestions():
 @app.get("/api/list")
 def get_list():
     conn = db.get_conn()
-    rows = conn.execute("SELECT id, name, checked FROM shopping_list ORDER BY added_at").fetchall()
+    rows = conn.execute("SELECT id, name, checked, quantity FROM shopping_list ORDER BY added_at").fetchall()
     conn.close()
     return [dict(r) for r in rows]
 
@@ -176,6 +176,7 @@ def delete_item(item_id: int):
 class BoughtItem(BaseModel):
     name: str
     quantity: int = 1
+    bought_at: date = None
 
 class BoughtPayload(BaseModel):
     items: list[BoughtItem]
@@ -187,8 +188,9 @@ def mark_bought(payload: BoughtPayload):
     conn = db.get_conn()
     for item in payload.items:
         canon = canonicalize(item.name)
+        bought_at = item.bought_at or today
         conn.execute("INSERT INTO purchases (canonical, bought_at, quantity) VALUES (?,?,?)",
-                     (canon, today, item.quantity))
+                     (canon, bought_at, item.quantity))
         conn.execute("DELETE FROM shopping_list WHERE name = ?", (item.name,))
     conn.commit()
     conn.close()
