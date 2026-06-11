@@ -94,8 +94,16 @@ def get_suggestions():
     products: dict[str, list[date_cls]] = {}
     for r in rows:
         products.setdefault(r["canonical"], []).append(date_cls.fromisoformat(r["bought_at"]))
+
+    # Get hidden items and shopping list items to filter
+    hidden_items = set(r["canonical"] for r in conn.execute("SELECT canonical FROM hidden_items").fetchall())
+    shopping_list_items = set(r["name"] for r in conn.execute("SELECT name FROM shopping_list").fetchall())
+
     result = []
     for name, dates in products.items():
+        # Skip hidden items and items already in shopping list
+        if name in hidden_items or name in shopping_list_items:
+            continue
         # Get quantities for this product (fetch with dates to maintain pairing)
         qty_rows = conn.execute("SELECT quantity FROM purchases WHERE canonical = ? ORDER BY bought_at",
                            (name,)).fetchall()
@@ -289,6 +297,32 @@ def delete_variant(update: DeleteVariant):
     conn = db.get_conn()
     conn.execute("DELETE FROM mapping WHERE variant = ? AND canonical = ?",
                  (update.variant, update.canonical))
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+@app.get("/api/hidden-items")
+def get_hidden_items():
+    conn = db.get_conn()
+    rows = conn.execute("SELECT canonical FROM hidden_items ORDER BY hidden_at DESC").fetchall()
+    conn.close()
+    return [r["canonical"] for r in rows]
+
+class HideItem(BaseModel):
+    canonical: str
+
+@app.post("/api/hidden-items")
+def hide_item(item: HideItem):
+    conn = db.get_conn()
+    conn.execute("INSERT OR IGNORE INTO hidden_items (canonical) VALUES (?)", (item.canonical,))
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+@app.delete("/api/hidden-items/{canonical}")
+def unhide_item(canonical: str):
+    conn = db.get_conn()
+    conn.execute("DELETE FROM hidden_items WHERE canonical = ?", (canonical,))
     conn.commit()
     conn.close()
     return {"ok": True}

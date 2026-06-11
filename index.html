@@ -50,6 +50,7 @@ td{padding:7px 6px;border-top:1px solid #f0f0f0;overflow:hidden;text-overflow:el
   <h1>🛒 רשימת קניות</h1>
   <div class="tabs">
     <button class="tab active" onclick="showTab('suggestions')">הצעות</button>
+    <button class="tab" onclick="showTab('hidden')">מוסתרים</button>
     <button class="tab" onclick="showTab('history')">היסטוריה</button>
     <button class="tab" onclick="showTab('mapping')">מיפוי</button>
   </div>
@@ -84,6 +85,15 @@ td{padding:7px 6px;border-top:1px solid #f0f0f0;overflow:hidden;text-overflow:el
     </div>
   </div>
 
+  <div id="tab-hidden" class="section">
+    <div class="card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <span style="font-size:14px;font-weight:500">פריטים מוסתרים</span>
+      </div>
+      <div id="hidden-list"><div class="loading">טוען...</div></div>
+    </div>
+  </div>
+
   <div id="tab-history" class="section">
     <div class="card">
       <input type="text" id="hist-search" placeholder="חיפוש..." oninput="loadHistory()" style="width:100%;margin-bottom:12px" />
@@ -106,10 +116,11 @@ const patch = (s,b) => fetch(s,{method:'PATCH',headers:{'Content-Type':'applicat
 const del = s => fetch(s,{method:'DELETE'}).then(r=>r.json());
 
 function showTab(t) {
-  document.querySelectorAll('.tab').forEach((b,i)=>b.classList.toggle('active',['suggestions','history','mapping'][i]===t));
+  document.querySelectorAll('.tab').forEach((b,i)=>b.classList.toggle('active',['suggestions','hidden','history','mapping'][i]===t));
   document.querySelectorAll('.section').forEach(s=>s.classList.remove('active'));
   document.getElementById('tab-'+t).classList.add('active');
   if(t==='suggestions') loadSuggestions();
+  if(t==='hidden') loadHiddenItems();
   if(t==='history') loadHistory();
   if(t==='mapping') loadMapping();
 }
@@ -161,6 +172,7 @@ async function loadSuggestions() {
         <div class="item-sub">מספר קניות: ${d.count} · ${d.interval?'כל ~'+d.interval+' ימים · ':''} נקנה לפני ${d.days_since} ימים</div>
       </div>
       <span class="badge ${d.status==='overdue'?'badge-red':'badge-amber'}">${d.status==='overdue'?'באיחור':'בקרוב'}</span>
+      <button class="btn btn-sm" onclick="hideItem('${d.name.replace(/'/g,"\\'")}')">⊘ הסתר</button>
       <button class="btn btn-sm" onclick="addToList('${d.name.replace(/'/g,"\\'")}')">+ רשימה</button>
     </div>`).join('');
 }
@@ -248,6 +260,7 @@ async function loadList() {
 
 async function addToList(name) {
   await post('/api/list', {name});
+  await del('/api/hidden-items/' + encodeURIComponent(name));
   loadList();
 }
 
@@ -394,6 +407,28 @@ async function addPurchase() {
   document.getElementById('add-status').textContent = 'נוסף: '+name;
   setTimeout(()=>document.getElementById('add-status').textContent='',2500);
   loadSuggestions();
+}
+
+async function hideItem(canonical) {
+  await post('/api/hidden-items', {canonical});
+  loadSuggestions();
+}
+
+async function loadHiddenItems() {
+  const data = await api('/api/hidden-items');
+  const el = document.getElementById('hidden-list');
+  if(!data.length){el.innerHTML='<div class="loading">אין פריטים מוסתרים</div>';return;}
+  el.innerHTML = data.map(name=>`
+    <div class="item">
+      <div class="item-name" style="flex:1;font-weight:500">${name}</div>
+      <button class="btn btn-sm" onclick="unhideItem('${name.replace(/'/g,"\\'")}')">👁️ הצג</button>
+      <button class="btn btn-sm" onclick="addToList('${name.replace(/'/g,"\\'")}')">+ רשימה</button>
+    </div>`).join('');
+}
+
+async function unhideItem(canonical) {
+  await del('/api/hidden-items/' + encodeURIComponent(canonical));
+  loadHiddenItems();
 }
 
 // Initialize on load
