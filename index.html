@@ -357,7 +357,7 @@ async function updateHistoryQty(id, qty) {
 
 async function deleteHistory(id) {
   if(!confirm('מחק קנייה זו?')) return;
-  await api('/api/history/' + id + '/delete');
+  await del('/api/history/' + id);
   loadHistory();
 }
 
