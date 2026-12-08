@@ -6,6 +6,8 @@
 <title>רשימת קניות</title>
 <link rel="icon" type="image/png" href="/icon.png?v=2">
 <link rel="apple-touch-icon" href="/icon.png?v=2">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 body{font-family:system-ui,sans-serif;background:#f5f5f3;color:#1a1a1a;direction:rtl}
@@ -43,11 +45,13 @@ table{width:100%;font-size:13px;border-collapse:collapse;table-layout:fixed}
 th{text-align:right;font-weight:500;padding:4px 6px;color:#888;font-size:12px}
 td{padding:7px 6px;border-top:1px solid #f0f0f0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .loading{text-align:center;padding:2rem;color:#aaa;font-size:14px}
+#sync-banner{display:none;background:#fff3cd;color:#856404;padding:6px 10px;border-radius:8px;font-size:12px;margin-bottom:8px;text-align:center}
 </style>
 </head>
 <body>
 <div class="app">
   <h1>🛒 רשימת קניות</h1>
+  <div id="sync-banner">🔄 מסנכרן...</div>
   <div class="tabs">
     <button class="tab active" onclick="showTab('suggestions')">הצעות</button>
     <button class="tab" onclick="showTab('hidden')">מוסתרים</button>
@@ -109,6 +113,16 @@ td{padding:7px 6px;border-top:1px solid #f0f0f0;overflow:hidden;text-overflow:el
   </div>
 </div>
 
+<div id="item-info-modal" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.4);z-index:1000;align-items:center;justify-content:center;" onclick="if(event.target===this)closeItemInfo()">
+  <div class="card" style="max-width:480px;width:90%;max-height:80vh;overflow-y:auto">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+      <span style="font-weight:600;font-size:15px" id="item-info-title"></span>
+      <button class="btn btn-sm" onclick="closeItemInfo()">✕</button>
+    </div>
+    <div id="item-info-body"></div>
+  </div>
+</div>
+
 <script>
 const api = s => fetch(s).then(r => r.json());
 const post = (s,b) => fetch(s,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)}).then(r=>r.json());
@@ -125,9 +139,33 @@ function showTab(t) {
   if(t==='mapping') loadMapping();
 }
 
-async function loadSuggestions() {
-  const [suggestions, listItems] = await Promise.all([api('/api/suggestions'), api('/api/list')]);
+function getCached(key) {
+  try { return JSON.parse(localStorage.getItem('cache:' + key)); } catch(e) { return null; }
+}
+function setCached(key, data) {
+  try { localStorage.setItem('cache:' + key, JSON.stringify(data)); } catch(e) {}
+}
+function showSyncBanner() { document.getElementById('sync-banner').style.display = 'block'; }
+function hideSyncBanner() { document.getElementById('sync-banner').style.display = 'none'; }
 
+async function loadSuggestions() {
+  const cachedSuggestions = getCached('suggestions');
+  const cachedList = getCached('list');
+  if(cachedSuggestions && cachedList) {
+    renderSuggestionsUI(cachedSuggestions, cachedList);
+  }
+  showSyncBanner();
+  try {
+    const [suggestions, listItems] = await Promise.all([api('/api/suggestions'), api('/api/list')]);
+    setCached('suggestions', suggestions);
+    setCached('list', listItems);
+    renderSuggestionsUI(suggestions, listItems);
+  } finally {
+    hideSyncBanner();
+  }
+}
+
+function renderSuggestionsUI(suggestions, listItems) {
   document.getElementById('s-products').textContent = suggestions.length;
   document.getElementById('s-overdue').textContent = suggestions.filter(d=>d.status==='overdue').length;
   document.getElementById('s-due').textContent = suggestions.filter(d=>d.status==='due_soon').length;
@@ -172,8 +210,11 @@ async function loadSuggestions() {
         <div class="item-sub">מספר קניות: ${d.count} · ${d.interval?'כל ~'+d.interval+' ימים · ':''} נקנה לפני ${d.days_since} ימים</div>
       </div>
       <span class="badge ${d.status==='overdue'?'badge-red':'badge-amber'}">${d.status==='overdue'?'באיחור':'בקרוב'}</span>
-      <button class="btn btn-sm" onclick="hideItem('${d.name.replace(/'/g,"\\'")}')">⊘ הסתר</button>
-      <button class="btn btn-sm" onclick="addToList('${d.name.replace(/'/g,"\\'")}')">+ רשימה</button>
+      <div style="display:flex;flex-direction:column;gap:4px;flex-shrink:0">
+        <button class="btn btn-sm" onclick="addToList('${d.name.replace(/'/g,"\\'")}')">+ רשימה</button>
+        <button class="btn btn-sm" onclick="hideItem('${d.name.replace(/'/g,"\\'")}')">⊘ הסתר</button>
+        <button class="btn btn-sm" onclick="showItemInfo('${d.name.replace(/'/g,"\\'")}')">ℹ️ מידע</button>
+      </div>
     </div>`).join('');
 }
 
@@ -421,8 +462,11 @@ async function loadHiddenItems() {
   el.innerHTML = data.map(name=>`
     <div class="item">
       <div class="item-name" style="flex:1;font-weight:500">${name}</div>
-      <button class="btn btn-sm" onclick="unhideItem('${name.replace(/'/g,"\\'")}')">👁️ הצג</button>
-      <button class="btn btn-sm" onclick="addToList('${name.replace(/'/g,"\\'")}')">+ רשימה</button>
+      <div style="display:flex;flex-direction:column;gap:4px;flex-shrink:0">
+        <button class="btn btn-sm" onclick="addToList('${name.replace(/'/g,"\\'")}')">+ רשימה</button>
+        <button class="btn btn-sm" onclick="unhideItem('${name.replace(/'/g,"\\'")}')">👁️ הצג</button>
+        <button class="btn btn-sm" onclick="showItemInfo('${name.replace(/'/g,"\\'")}')">ℹ️ מידע</button>
+      </div>
     </div>`).join('');
 }
 
@@ -431,8 +475,81 @@ async function unhideItem(canonical) {
   loadHiddenItems();
 }
 
+let currentInfoItem = null;
+
+async function showItemInfo(name) {
+  currentInfoItem = name;
+  document.getElementById('item-info-title').textContent = name;
+  document.getElementById('item-info-modal').style.display = 'flex';
+  document.getElementById('item-info-body').innerHTML = '<div class="loading">טוען...</div>';
+  await loadItemInfo(365);
+}
+
+function closeItemInfo() {
+  document.getElementById('item-info-modal').style.display = 'none';
+  currentInfoItem = null;
+}
+
+async function loadItemInfo(days) {
+  if(!currentInfoItem) return;
+  if(days === undefined) {
+    const daysInput = document.getElementById('item-info-days');
+    days = daysInput ? (parseInt(daysInput.value) || 365) : 365;
+  }
+  const data = await api('/api/item-info/' + encodeURIComponent(currentInfoItem) + '?days=' + days);
+  renderItemInfo(data);
+}
+
+function renderItemInfo(data) {
+  const el = document.getElementById('item-info-body');
+  el.innerHTML = `
+    <div class="row">
+      <span style="font-size:13px;color:#666;flex:1">חלון ימים לבדיקת קצב קנייה:</span>
+      <input type="text" id="item-info-days" value="${data.period_days}" style="width:80px;text-align:center;flex:none" onchange="loadItemInfo()">
+    </div>
+    <div class="stats" style="grid-template-columns:repeat(2,1fr)">
+      <div class="stat"><div class="stat-n">${data.units_in_period}</div><div class="stat-l">יחידות נקנו ב-${data.period_days} ימים</div></div>
+      <div class="stat"><div class="stat-n">${data.days_per_unit ?? '-'}</div><div class="stat-l">ימים ליחידה (מחושב)</div></div>
+    </div>
+    <div class="stats" style="grid-template-columns:repeat(3,1fr)">
+      <div class="stat"><div class="stat-n">${data.gaps_min ?? '-'}</div><div class="stat-l">מינ׳ ימים בין קניות</div></div>
+      <div class="stat"><div class="stat-n">${data.gaps_median ?? '-'}</div><div class="stat-l">חציון ימים בין קניות</div></div>
+      <div class="stat"><div class="stat-n">${data.gaps_max ?? '-'}</div><div class="stat-l">מקס׳ ימים בין קניות</div></div>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <span style="font-size:13px;color:#666">ימים ליחידה (ידני)${data.manual_interval!=null?' — פעיל':' — ריק = שימוש בחישוב האוטומטי'}:</span>
+    </div>
+    <div class="row">
+      <input type="text" id="manual-interval-input" placeholder="ריק = אוטומטי" value="${data.manual_interval ?? ''}">
+      <button class="btn btn-sm" onclick="saveManualInterval()">שמור</button>
+      ${data.manual_interval!=null ? '<button class="btn btn-sm" onclick="clearManualInterval()">נקה</button>' : ''}
+    </div>
+    <div class="item-sub" style="margin-top:8px">כמות בקנייה האחרונה: ${data.last_quantity} · סה״כ קניות בהיסטוריה: ${data.total_purchases}</div>
+  `;
+}
+
+async function saveManualInterval() {
+  const v = document.getElementById('manual-interval-input').value.trim();
+  if(!v) { await clearManualInterval(); return; }
+  const days = parseFloat(v);
+  if(isNaN(days) || days <= 0) return;
+  await post('/api/manual-interval', {canonical: currentInfoItem, days});
+  await loadItemInfo();
+  loadSuggestions();
+}
+
+async function clearManualInterval() {
+  await del('/api/manual-interval/' + encodeURIComponent(currentInfoItem));
+  await loadItemInfo();
+  loadSuggestions();
+}
+
 // Initialize on load
 setTimeout(() => loadSuggestions(), 100);
+
+if('serviceWorker' in navigator) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js'));
+}
 </script>
 </body>
 </html>

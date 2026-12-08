@@ -32,6 +32,10 @@ def init_db():
             canonical TEXT PRIMARY KEY,
             hidden_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
         );
+        CREATE TABLE IF NOT EXISTS manual_intervals (
+            canonical TEXT PRIMARY KEY,
+            days REAL NOT NULL
+        );
     """)
     conn.commit()
     conn.close()

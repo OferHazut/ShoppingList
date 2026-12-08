@@ -1,13 +1,15 @@
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import HTMLResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
-from datetime import date
+from datetime import date, timedelta
 from statistics import median
 import db, seed_data, re
 from pathlib import Path
 
 app = FastAPI()
+app.add_middleware(GZipMiddleware, minimum_size=500)
 
 # --- startup ---
 
@@ -83,6 +85,20 @@ def compute_interval(dates: list[date], quantities: list[int | None] = None) -> 
     gaps = [(dates[i] - dates[i-1]).days for i in range(1, len(dates))]
     return round(median(gaps))
 
+def compute_days_per_unit(dates: list[date], quantities: list[int | None], window_days: int = 365) -> float | None:
+    """Days a single unit lasts, derived from units bought in the last window_days."""
+    today = date.today()
+    cutoff = today - timedelta(days=window_days)
+    units_in_window = sum((q or 1) for d, q in zip(dates, quantities) if d >= cutoff)
+    if units_in_window > 0:
+        return window_days / units_in_window
+    interval = compute_interval(dates, quantities)
+    return float(interval) if interval else None
+
+def get_manual_intervals(conn) -> dict[str, float]:
+    rows = conn.execute("SELECT canonical, days FROM manual_intervals").fetchall()
+    return {r["canonical"]: r["days"] for r in rows}
+
 # --- API ---
 
 @app.get("/api/suggestions")
@@ -98,6 +114,7 @@ def get_suggestions():
     # Get hidden items and shopping list items to filter
     hidden_items = set(r["canonical"] for r in conn.execute("SELECT canonical FROM hidden_items").fetchall())
     shopping_list_items = set(r["name"] for r in conn.execute("SELECT name FROM shopping_list").fetchall())
+    manual_intervals = get_manual_intervals(conn)
 
     result = []
     for name, dates in products.items():
@@ -108,10 +125,12 @@ def get_suggestions():
         qty_rows = conn.execute("SELECT quantity FROM purchases WHERE canonical = ? ORDER BY bought_at",
                            (name,)).fetchall()
         quantities = [r["quantity"] for r in qty_rows]
-        interval = compute_interval(dates, quantities)
+        days_per_unit = manual_intervals.get(name) or compute_days_per_unit(dates, quantities)
         last = max(dates)
+        last_qty = (quantities[-1] or 1) if quantities else 1
         days_since = (today - last).days
-        if interval:
+        if days_per_unit:
+            interval = round(days_per_unit * last_qty)
             ratio = days_since / interval
             if ratio >= 1.2:
                 status = "overdue"
@@ -120,6 +139,7 @@ def get_suggestions():
             else:
                 status = "stocked"
         else:
+            interval = None
             status = "unknown"
             ratio = days_since / 14
         result.append({
@@ -327,6 +347,64 @@ def unhide_item(canonical: str):
     conn.close()
     return {"ok": True}
 
+@app.get("/api/item-info/{canonical}")
+def get_item_info(canonical: str, days: int = 365):
+    conn = db.get_conn()
+    rows = conn.execute(
+        "SELECT bought_at, quantity FROM purchases WHERE canonical = ? ORDER BY bought_at", (canonical,)
+    ).fetchall()
+    dates = [date.fromisoformat(r["bought_at"]) for r in rows]
+    quantities = [r["quantity"] for r in rows]
+
+    today = date.today()
+    cutoff = today - timedelta(days=days)
+    units_in_period = sum((q or 1) for d, q in zip(dates, quantities) if d >= cutoff)
+    days_per_unit = round(days / units_in_period, 1) if units_in_period > 0 else None
+
+    gaps = [(dates[i] - dates[i-1]).days for i in range(1, len(dates))] if len(dates) >= 2 else []
+
+    manual_row = conn.execute(
+        "SELECT days FROM manual_intervals WHERE canonical = ?", (canonical,)
+    ).fetchone()
+    conn.close()
+
+    return {
+        "canonical": canonical,
+        "period_days": days,
+        "units_in_period": units_in_period,
+        "days_per_unit": days_per_unit,
+        "gaps_min": min(gaps) if gaps else None,
+        "gaps_median": round(median(gaps)) if gaps else None,
+        "gaps_max": max(gaps) if gaps else None,
+        "manual_interval": manual_row["days"] if manual_row else None,
+        "last_quantity": (quantities[-1] or 1) if quantities else 1,
+        "total_purchases": len(dates),
+    }
+
+class ManualInterval(BaseModel):
+    canonical: str
+    days: float
+
+@app.post("/api/manual-interval")
+def set_manual_interval(payload: ManualInterval):
+    conn = db.get_conn()
+    conn.execute(
+        "INSERT INTO manual_intervals (canonical, days) VALUES (?,?) "
+        "ON CONFLICT(canonical) DO UPDATE SET days = excluded.days",
+        (payload.canonical, payload.days),
+    )
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
+@app.delete("/api/manual-interval/{canonical}")
+def clear_manual_interval(canonical: str):
+    conn = db.get_conn()
+    conn.execute("DELETE FROM manual_intervals WHERE canonical = ?", (canonical,))
+    conn.commit()
+    conn.close()
+    return {"ok": True}
+
 @app.get("/api/search")
 def search(q: str = ""):
     if not q or len(q) < 1:
@@ -341,7 +419,17 @@ def search(q: str = ""):
 
 @app.get("/icon.png")
 def serve_icon():
-    return FileResponse("shopping-cart.png", media_type="image/png")
+    return FileResponse(
+        "shopping-cart.png", media_type="image/png",
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
+
+@app.get("/sw.js")
+def serve_sw():
+    return FileResponse(
+        "sw.js", media_type="application/javascript",
+        headers={"Cache-Control": "no-cache"},
+    )
 
 @app.get("/", response_class=HTMLResponse)
 def serve_index():
