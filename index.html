@@ -56,6 +56,7 @@ td{padding:7px 6px;border-top:1px solid #f0f0f0;overflow:hidden;text-overflow:el
     <button class="tab active" onclick="showTab('suggestions')">הצעות</button>
     <button class="tab" onclick="showTab('hidden')">מוסתרים</button>
     <button class="tab" onclick="showTab('history')">היסטוריה</button>
+    <button class="tab" onclick="showTab('intervals')">מרווחים</button>
     <button class="tab" onclick="showTab('mapping')">מיפוי</button>
   </div>
 
@@ -105,6 +106,8 @@ td{padding:7px 6px;border-top:1px solid #f0f0f0;overflow:hidden;text-overflow:el
     </div>
   </div>
 
+  <div id="tab-intervals" class="section"><div id="intervals-content"></div></div>
+
   <div id="tab-mapping" class="section">
     <div class="card">
       <input type="text" id="mapping-search" placeholder="חיפוש..." oninput="filterMapping()" style="width:100%;margin-bottom:12px" />
@@ -130,11 +133,12 @@ const patch = (s,b) => fetch(s,{method:'PATCH',headers:{'Content-Type':'applicat
 const del = s => fetch(s,{method:'DELETE'}).then(r=>r.json());
 
 function showTab(t) {
-  document.querySelectorAll('.tab').forEach((b,i)=>b.classList.toggle('active',['suggestions','hidden','history','mapping'][i]===t));
+  document.querySelectorAll('.tab').forEach((b,i)=>b.classList.toggle('active',['suggestions','hidden','history','intervals','mapping'][i]===t));
   document.querySelectorAll('.section').forEach(s=>s.classList.remove('active'));
   document.getElementById('tab-'+t).classList.add('active');
   if(t==='suggestions') loadSuggestions();
   if(t==='hidden') loadHiddenItems();
+  if(t==='intervals') loadIntervals();
   if(t==='history') loadHistory();
   if(t==='mapping') loadMapping();
 }
@@ -453,6 +457,17 @@ async function addPurchase() {
 async function hideItem(canonical) {
   await post('/api/hidden-items', {canonical});
   loadSuggestions();
+}
+
+async function loadIntervals() {
+  const {multi, single} = await api('/api/intervals');
+  const el = document.getElementById('intervals-content');
+  el.innerHTML = `<table>
+    <thead><tr><th>מוצר</th><th style="text-align:center">קניות</th><th style="text-align:center">ימים ליחידה</th></tr></thead>
+    <tbody>${multi.map(r=>`<tr><td style="font-weight:500">${r.name}</td><td style="text-align:center">${r.buys}</td><td style="text-align:center">${r.days_per_unit}</td></tr>`).join('')}</tbody>
+  </table>
+  <h3 style="margin:20px 0 8px;font-size:14px;color:#666">קנייה אחת בלבד (${single.length})</h3>
+  <div>${single.join(' · ')}</div>`;
 }
 
 async function loadHiddenItems() {

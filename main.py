@@ -41,16 +41,32 @@ def get_suggestions():
     for name, entries in products.items():
         if name in skip:
             continue
-        dates = [d for d, _ in entries]
-        qtys = [q for _, q in entries]
-        dpu = manual.get(name) or logic.days_per_unit(dates, qtys)
-        interval = round(dpu * (qtys[-1] or 1)) if dpu else None
-        days_since = (today - dates[-1]).days
+        dpu = manual.get(name) or logic.ema_days_per_unit(entries)
+        interval = round(dpu * (entries[-1][1] or 1)) if dpu else None
+        days_since = (today - entries[-1][0]).days
         status, ratio = logic.status_for(days_since, interval)
         result.append({"name": name, "days_since": days_since, "interval": interval,
-                       "count": len(dates), "status": status, "ratio": round(ratio, 2)})
+                       "count": len(entries), "status": status, "ratio": round(ratio, 2)})
     result.sort(key=lambda x: -x["ratio"])
     return result
+
+@app.get("/api/intervals")
+def get_intervals():
+    """Per-product avg days per unit (EMA), most-bought first; single-buy products listed apart."""
+    with db.tx() as conn:
+        rows = conn.execute("SELECT canonical, bought_at, quantity FROM purchases ORDER BY bought_at").fetchall()
+    products: dict[str, list] = {}
+    for r in rows:
+        products.setdefault(r["canonical"], []).append((date.fromisoformat(r["bought_at"]), r["quantity"]))
+    multi, single = [], []
+    for name, entries in products.items():
+        dpu = logic.ema_days_per_unit(entries)
+        if dpu is None:
+            single.append(name)
+        else:
+            multi.append({"name": name, "buys": len(entries), "days_per_unit": round(dpu, 1)})
+    multi.sort(key=lambda x: (-x["buys"], x["name"]))
+    return {"multi": multi, "single": sorted(single)}
 
 # --- shopping list ---
 

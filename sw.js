@@ -1,4 +1,4 @@
-const CACHE_NAME = 'shopping-list-v2';
+const CACHE_NAME = 'shopping-list-v3';
 const ASSETS = ['/', '/icon.png'];
 
 self.addEventListener('install', (event) => {
